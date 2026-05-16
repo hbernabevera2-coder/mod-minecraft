@@ -3,7 +3,7 @@
   "id": "slayframe",
   "version": "${version}",
   "name": "SlayFrame",
-  "description": "Client-side kill overlay: custom face, text, aura sound, and optional golden apple texture. Mod Menu supported.",
+  "description": "Client kill overlay for Minecraft 1.21.11: custom face, text position, aura, round gap.",
   "authors": ["berna"],
   "license": "MIT",
   "icon": "assets/slayframe/icon.png",
@@ -14,7 +14,7 @@
   },
   "depends": {
     "fabricloader": ">=0.16.9",
-    "minecraft": ">=1.21- <1.22",
+    "minecraft": "1.21.11",
     "java": ">=21",
     "fabric-api": "*"
   },

@@ -35,6 +35,10 @@ public final class MoggedConfig {
     public boolean textItalic = false;
     public boolean showOverlayText = true;
     public float textScale = 1.0f;
+    /** 0 = left edge, 0.5 = center, 1 = right edge (screen). */
+    public float textPosX = 0.5f;
+    /** 0 = top, 1 = bottom (screen). */
+    public float textPosY = 0.72f;
 
     private static MoggedConfig instance;
 
@@ -97,6 +101,8 @@ public final class MoggedConfig {
         textColorHex = normalizeHex(textColorHex, "FF2222");
         textGlowHex = normalizeHex(textGlowHex, "FF283C");
         textScale = Math.max(0.5f, Math.min(2.0f, textScale));
+        textPosX = Math.max(0.05f, Math.min(0.95f, textPosX));
+        textPosY = Math.max(0.08f, Math.min(0.92f, textPosY));
         overlaySeconds = Math.max(2, Math.min(15, overlaySeconds));
     }
 
@@ -109,10 +115,16 @@ public final class MoggedConfig {
         if (Files.exists(DEFAULT_FACE)) {
             return;
         }
-        var stream = SlayFrameClient.class.getResourceAsStream("/assets/slayframe/textures/gui/face.png");
-        if (stream != null) {
-            Files.copy(stream, DEFAULT_FACE);
-            stream.close();
+        try (var stream = SlayFrameClient.class.getResourceAsStream(
+                "/assets/slayframe/textures/gui/face.png")) {
+            if (stream != null) {
+                Files.copy(stream, DEFAULT_FACE);
+                return;
+            }
+        }
+        try {
+            ImageUtil.writeDefaultFacePng(DEFAULT_FACE);
+        } catch (Exception ignored) {
         }
     }
 }

@@ -14,6 +14,7 @@ run/
 .settings/
 bin/
 *.log
+*.hprof
 hs_err_pid*.log
 .DS_Store
 Thumbs.db

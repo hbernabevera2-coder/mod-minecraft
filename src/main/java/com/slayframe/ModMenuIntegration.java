@@ -7,6 +7,6 @@ public class ModMenuIntegration implements ModMenuApi {
 
     @Override
     public ConfigScreenFactory<?> getModConfigScreenFactory() {
-        return MoggedMenuScreen::new;
+        return parent -> new MoggedMenuScreen(parent);
     }
 }

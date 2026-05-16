@@ -2,6 +2,8 @@ package com.slayframe;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.text.Text;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.SwingUtilities;
 import java.awt.FileDialog;
@@ -15,6 +17,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class FaceFilePicker {
 
+    private static final Logger LOG = LoggerFactory.getLogger("slayframe");
+
     public enum Target {
         FACE,
         GAP
@@ -26,22 +30,26 @@ public final class FaceFilePicker {
 
     public static void open(MoggedMenuScreen screen, Target target) {
         MoggedConfig.load();
-        screen.setStatus(Text.literal("§7Opening file picker..."));
+        screen.setStatus(Text.literal("§7Opening file explorer..."));
 
         Thread picker = new Thread(() -> {
             try {
                 Path selected = pickImageFile();
                 if (selected == null) {
-                    runOnClient(() -> screen.setStatus(Text.literal("§7Cancelled")));
+                    runOnClient(() -> screen.setStatus(Text.literal("§7Cancelled — no file chosen")));
                     return;
                 }
 
-                runOnClient(() -> screen.setStatus(Text.literal("§7Saving image...")));
+                String fileName = selected.getFileName().toString();
+                runOnClient(() -> screen.setStatus(Text.literal("§7Saving §f" + fileName + "§7...")));
+
                 if (target == Target.FACE) {
                     saveFaceImage(selected);
                     runOnClient(() -> {
-                        FaceTextureManager.scheduleReload();
-                        screen.setStatus(Text.literal("§aFace image saved"));
+                        FaceTextureManager.reloadSafe();
+                        screen.setSelectedFaceName(fileName);
+                        screen.setStatus(Text.literal("§aFace selected: §f" + fileName));
+                        screen.rebuild();
                     });
                 } else {
                     saveGapImage(selected);
@@ -49,11 +57,14 @@ public final class FaceFilePicker {
                         MoggedConfig.get().customGapEnabled = true;
                         MoggedConfig.save();
                         GapPackManager.scheduleApply();
-                        screen.setStatus(Text.literal("§aGap texture saved"));
+                        FaceTextureManager.reloadGapSafe();
+                        screen.setSelectedGapName(fileName);
+                        screen.setStatus(Text.literal("§aGap selected: §f" + fileName));
                         screen.rebuild();
                     });
                 }
             } catch (Exception e) {
+                LOG.error("Image picker failed", e);
                 String msg = describeError(e);
                 runOnClient(() -> screen.setStatus(Text.literal("§c" + msg)));
             }
@@ -83,14 +94,8 @@ public final class FaceFilePicker {
         image.flush();
     }
 
+    /** Windows: PowerShell dialog first (works best with Minecraft). Others: AWT. */
     private static Path pickImageFile() throws Exception {
-        Exception awtError = null;
-        try {
-            return pickWithAwtDialog();
-        } catch (Exception e) {
-            awtError = e;
-        }
-
         if (isWindows()) {
             try {
                 Path picked = pickWithPowerShell();
@@ -98,14 +103,18 @@ public final class FaceFilePicker {
                     return picked;
                 }
             } catch (Exception psError) {
-                awtError.addSuppressed(psError);
+                LOG.warn("PowerShell picker failed, trying AWT", psError);
             }
         }
 
-        if (awtError != null) {
+        try {
+            return pickWithAwtDialog();
+        } catch (Exception awtError) {
+            if (isWindows()) {
+                throw new Exception("Could not open file explorer. Try moving the game window and click the button again.", awtError);
+            }
             throw awtError;
         }
-        return null;
     }
 
     private static Path pickWithAwtDialog() throws Exception {
@@ -138,12 +147,14 @@ public final class FaceFilePicker {
         Path start = MoggedConfig.configDir();
         Frame frame = new Frame();
         frame.setUndecorated(true);
+        frame.setAlwaysOnTop(true);
         try {
-            FileDialog dialog = new FileDialog(frame, "Choose image - SlayFrame", FileDialog.LOAD);
+            FileDialog dialog = new FileDialog(frame, "Choose image — SlayFrame", FileDialog.LOAD);
             dialog.setFilenameFilter((dir, name) -> hasImageExtension(name));
             if (Files.isDirectory(start)) {
                 dialog.setDirectory(start.toAbsolutePath().toString());
             }
+            dialog.setLocationRelativeTo(null);
             dialog.setVisible(true);
 
             String file = dialog.getFile();
@@ -158,13 +169,19 @@ public final class FaceFilePicker {
     }
 
     private static Path pickWithPowerShell() throws Exception {
+        Path start = MoggedConfig.configDir();
+        String startDir = Files.isDirectory(start) ? start.toAbsolutePath().toString() : System.getProperty("user.home");
+        String escapedDir = startDir.replace("'", "''");
+
         String script = """
                 Add-Type -AssemblyName System.Windows.Forms
                 $d = New-Object System.Windows.Forms.OpenFileDialog
-                $d.Filter = 'Images (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp'
-                $d.Title = 'Choose image - SlayFrame'
+                $d.Filter = 'Images (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|All files (*.*)|*.*'
+                $d.Title = 'Choose image — SlayFrame'
+                $d.InitialDirectory = '%s'
                 if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }
-                """;
+                """.formatted(escapedDir);
+
         Process process = new ProcessBuilder(
                 "powershell.exe",
                 "-NoProfile",

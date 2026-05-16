@@ -93,7 +93,7 @@ public final class GapPackManager {
                 """);
 
         BufferedImage image = ImageUtil.readImage(gapSource);
-        BufferedImage icon = ImageUtil.resizeSquareHQ(image, GAP_TEX_SIZE);
+        BufferedImage icon = ImageUtil.applyCircularMask(ImageUtil.resizeSquareHQ(image, GAP_TEX_SIZE));
         image.flush();
 
         Path golden = itemDir.resolve("golden_apple.png");

@@ -9,22 +9,39 @@ import org.slf4j.LoggerFactory;
 
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
 public final class FaceTextureManager {
 
     private static final Logger LOG = LoggerFactory.getLogger("slayframe");
     public static final Identifier FACE_ID = Identifier.of("slayframe", "dynamic/face");
+    public static final Identifier GAP_PREVIEW_ID = Identifier.of("slayframe", "dynamic/gap_preview");
     private static final int MAX_SIZE = 512;
 
     private static NativeImageBackedTexture texture;
     private static boolean ready;
     private static int texWidth;
     private static int texHeight;
+    private static String lastFaceError = "";
+
+    private static NativeImageBackedTexture gapTexture;
+    private static boolean gapReady;
+    private static int gapTexWidth;
+    private static int gapTexHeight;
+    private static String lastGapError = "";
 
     private FaceTextureManager() {}
 
     public static boolean isReady() {
         return ready;
+    }
+
+    public static String getLastFaceError() {
+        return lastFaceError;
+    }
+
+    public static String getLastGapError() {
+        return lastGapError;
     }
 
     public static int getTexWidth() {
@@ -35,10 +52,42 @@ public final class FaceTextureManager {
         return texHeight;
     }
 
+    public static boolean isGapReady() {
+        return gapReady;
+    }
+
+    public static int getGapTexWidth() {
+        return gapTexWidth;
+    }
+
+    public static int getGapTexHeight() {
+        return gapTexHeight;
+    }
+
     public static void scheduleReload() {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client != null) {
             client.execute(FaceTextureManager::reloadSafe);
+        }
+    }
+
+    public static void scheduleGapReload() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client != null) {
+            client.execute(FaceTextureManager::reloadGapSafe);
+        }
+    }
+
+    public static void ensureLoaded() {
+        if (!ready) {
+            reloadSafe();
+        }
+    }
+
+    public static void ensureGapLoaded() {
+        Path gap = MoggedConfig.get().gapPath();
+        if (Files.isRegularFile(gap) && !gapReady) {
+            reloadGapSafe();
         }
     }
 
@@ -49,76 +98,109 @@ public final class FaceTextureManager {
         }
 
         try {
-            NativeImage image = loadImage();
-            if (image == null) {
-                ready = false;
-                return;
-            }
-
-            image = downscale(image, MAX_SIZE);
+            NativeImage image = loadFaceImage();
+            image = ImageUtil.downscaleNative(image, MAX_SIZE);
 
             if (MoggedConfig.get().grayFace) {
                 applyGrayscale(image);
             }
 
-            if (texture != null) {
-                client.getTextureManager().destroyTexture(FACE_ID);
-                texture.close();
-                texture = null;
-            }
-
-            texWidth = image.getWidth();
-            texHeight = image.getHeight();
-            texture = new NativeImageBackedTexture(image);
-            client.getTextureManager().registerTexture(FACE_ID, texture);
-            ready = true;
+            bindImage(client, FACE_ID, image, true);
+            lastFaceError = "";
+            LOG.info("SlayFrame face texture OK ({}x{})", texWidth, texHeight);
         } catch (Throwable t) {
             ready = false;
             texWidth = 0;
             texHeight = 0;
-            LOG.error("Failed to load face texture", t);
+            lastFaceError = describeError(t);
+            LOG.error("Failed to load face texture: {}", lastFaceError, t);
         }
     }
 
-    private static NativeImage downscale(NativeImage image, int max) {
+    public static void reloadGapSafe() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.getWindow() == null) {
+            return;
+        }
+
+        try {
+            Path path = MoggedConfig.get().gapPath();
+            if (!Files.isRegularFile(path)) {
+                clearGap(client);
+                lastGapError = "";
+                return;
+            }
+
+            NativeImage image = ImageUtil.loadGapNativeImage(path, MAX_SIZE);
+            bindImage(client, GAP_PREVIEW_ID, image, false);
+            lastGapError = "";
+        } catch (Throwable t) {
+            gapReady = false;
+            gapTexWidth = 0;
+            gapTexHeight = 0;
+            lastGapError = describeError(t);
+            LOG.error("Failed to load gap preview texture", t);
+        }
+    }
+
+    private static void bindImage(MinecraftClient client, Identifier id, NativeImage image, boolean face) {
         int w = image.getWidth();
         int h = image.getHeight();
-        if (w <= max && h <= max) {
-            return image;
+        if (w <= 0 || h <= 0) {
+            image.close();
+            throw new IllegalStateException("Image has invalid size " + w + "x" + h);
         }
-        float scale = Math.min(max / (float) w, max / (float) h);
-        int nw = Math.max(1, (int) (w * scale));
-        int nh = Math.max(1, (int) (h * scale));
-        NativeImage out = new NativeImage(nw, nh, false);
-        for (int y = 0; y < nh; y++) {
-            int sy = y * h / nh;
-            for (int x = 0; x < nw; x++) {
-                int sx = x * w / nw;
-                out.setColorArgb(x, y, image.getColorArgb(sx, sy));
-            }
+
+        NativeImageBackedTexture target = face ? texture : gapTexture;
+        if (target == null) {
+            target = new NativeImageBackedTexture(() -> id.toString(), image);
+            client.getTextureManager().registerTexture(id, target);
+        } else {
+            target.setImage(image);
         }
-        image.close();
-        return out;
+        target.upload();
+
+        if (face) {
+            texture = target;
+            texWidth = w;
+            texHeight = h;
+            ready = true;
+        } else {
+            gapTexture = target;
+            gapTexWidth = w;
+            gapTexHeight = h;
+            gapReady = true;
+        }
     }
 
-    private static NativeImage loadImage() {
-        try {
-            if (Files.exists(MoggedConfig.get().facePath())) {
-                try (InputStream in = Files.newInputStream(MoggedConfig.get().facePath())) {
+    private static void clearGap(MinecraftClient client) {
+        if (gapTexture != null) {
+            client.getTextureManager().destroyTexture(GAP_PREVIEW_ID);
+            gapTexture.close();
+            gapTexture = null;
+        }
+        gapReady = false;
+        gapTexWidth = 0;
+        gapTexHeight = 0;
+    }
+
+    private static NativeImage loadFaceImage() throws Exception {
+        Path path = MoggedConfig.get().facePath();
+        if (!Files.isRegularFile(path)) {
+            Files.createDirectories(path.getParent());
+            ImageUtil.writeDefaultFacePng(path);
+        }
+        if (Files.isRegularFile(path)) {
+            try {
+                return ImageUtil.loadFaceNativeImage(path, MAX_SIZE);
+            } catch (Exception e) {
+                LOG.warn("AWT load failed for {}, trying NativeImage.read", path, e);
+                try (InputStream in = Files.newInputStream(path)) {
                     return NativeImage.read(in);
                 }
             }
-        } catch (Exception ignored) {
         }
-
-        try (InputStream in = SlayFrameClient.class.getResourceAsStream(
-                "/assets/slayframe/textures/gui/face.png")) {
-            if (in != null) {
-                return NativeImage.read(in);
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
+        return ImageUtil.createDefaultFace(128);
     }
 
     private static void applyGrayscale(NativeImage image) {
@@ -133,5 +215,20 @@ public final class FaceTextureManager {
                 image.setColorArgb(x, y, (a << 24) | (gray << 16) | (gray << 8) | gray);
             }
         }
+    }
+
+    private static String describeError(Throwable t) {
+        Throwable root = t;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        String msg = root.getMessage();
+        if (msg == null || msg.isBlank()) {
+            return root.getClass().getSimpleName();
+        }
+        if (msg.length() > 48) {
+            msg = msg.substring(0, 45) + "...";
+        }
+        return msg;
     }
 }

@@ -2,15 +2,15 @@
 
 [![Repository](https://img.shields.io/badge/GitHub-mod--minecraft-blue)](https://github.com/hbernabevera2-coder/mod-minecraft)
 
-Client-side Fabric mod for Minecraft **1.21 – 1.21.11**.
+Client-side Fabric mod for Minecraft **1.21.11** only.
 
 Custom kill overlay when **you** eliminate another **player**: your face, custom text, aura sound, and optional **HD golden apple** texture (256×256, not pixelated 16×16).
 
 ## Requirements
 
-- Minecraft 1.21 – 1.21.11
-- Fabric Loader 0.16.9+
-- Fabric API
+- Minecraft **1.21.11**
+- Fabric Loader 0.18+
+- Fabric API **0.141.4+1.21.11**
 - Java 21
 - Mod Menu (optional)
 

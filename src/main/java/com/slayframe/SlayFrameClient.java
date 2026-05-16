@@ -5,6 +5,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.text.Text;
 import org.slf4j.Logger;
@@ -14,28 +15,26 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.lit
 
 public class SlayFrameClient implements ClientModInitializer {
 
+    public static final String BUILD_ID = "1.21.11-only";
+
     private static final Logger LOG = LoggerFactory.getLogger("slayframe");
-    private static int deferFaceLoad = 80;
+    private static int deferFaceLoad = 40;
 
     @Override
     public void onInitializeClient() {
-        try {
-            KillOverlayManager.init();
-            MoggedMenuKeybinds.register();
-        } catch (Throwable t) {
-            LOG.error("Init failed", t);
-        }
+        KillOverlayManager.init();
+        MoggedMenuKeybinds.register();
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (deferFaceLoad > 0) {
                 deferFaceLoad--;
                 if (deferFaceLoad == 0 && client.getWindow() != null) {
                     MoggedConfig.load();
-                    FaceTextureManager.scheduleReload();
+                    FaceTextureManager.reloadSafe();
                     if (MoggedConfig.get().customGapEnabled) {
                         GapPackManager.scheduleApply();
                     }
-                    LOG.info("SlayFrame ready");
+                    LOG.info("SlayFrame textures loaded");
                 }
             }
         });
@@ -45,7 +44,10 @@ public class SlayFrameClient implements ClientModInitializer {
             registerMoggedCommands(dispatcher, "slayframe");
         });
 
-        LOG.info("SlayFrame OK - Mods | tecla M | /slayframe menu");
+        String mc = FabricLoader.getInstance().getModContainer("minecraft")
+                .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                .orElse("?");
+        LOG.info("SlayFrame 1.3.0 [{}] — Minecraft {} — tecla M", BUILD_ID, mc);
     }
 
     private static void registerMoggedCommands(CommandDispatcher<FabricClientCommandSource> dispatcher, String name) {
@@ -54,24 +56,38 @@ public class SlayFrameClient implements ClientModInitializer {
                 .then(literal("menu").executes(ctx -> openMenu(ctx)))
                 .then(literal("reload").executes(ctx -> {
                     MoggedConfig.load();
-                    FaceTextureManager.scheduleReload();
+                    FaceTextureManager.reloadSafe();
+                    FaceTextureManager.reloadGapSafe();
                     GapPackManager.scheduleApply();
                     ctx.getSource().sendFeedback(Text.literal("§a[SlayFrame] Reloaded"));
+                    return 1;
+                }))
+                .then(literal("preview").executes(ctx -> {
+                    MoggedConfig.load();
+                    FaceTextureManager.reloadSafe();
+                    KillOverlayManager.previewOverlay();
+                    ctx.getSource().sendFeedback(Text.literal("§a[SlayFrame] Kill overlay preview"));
                     return 1;
                 })));
     }
 
     private static int openMenu(com.mojang.brigadier.context.CommandContext<FabricClientCommandSource> ctx) {
         MinecraftClient client = MinecraftClient.getInstance();
-        client.execute(() -> client.setScreen(new MoggedMenuScreen()));
+        client.execute(() -> client.setScreen(new MoggedMenuScreen(client.currentScreen)));
         ctx.getSource().sendFeedback(Text.literal("§a[SlayFrame] Menu opened"));
         return 1;
     }
 
     public static void openMenuScreen() {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client != null) {
-            client.execute(() -> client.setScreen(new MoggedMenuScreen()));
+        if (client == null) {
+            return;
         }
+        client.execute(() -> {
+            if (client.currentScreen instanceof MoggedMenuScreen) {
+                return;
+            }
+            client.setScreen(new MoggedMenuScreen(client.currentScreen));
+        });
     }
 }

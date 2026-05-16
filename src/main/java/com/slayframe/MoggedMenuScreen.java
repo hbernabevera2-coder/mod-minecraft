@@ -6,10 +6,15 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.text.Text;
 
+import java.nio.file.Files;
+
 public class MoggedMenuScreen extends Screen {
 
     private final Screen parent;
-    private Text status = Text.literal("§7Pick images and toggle features below");
+    private Text status = Text.literal("§7Click a button below — file explorer will open");
+    private String selectedFaceName;
+    private String selectedGapName;
+    private boolean faceLoadAttempted;
 
     public MoggedMenuScreen() {
         this(null);
@@ -18,6 +23,27 @@ public class MoggedMenuScreen extends Screen {
     public MoggedMenuScreen(Screen parent) {
         super(Text.literal("SlayFrame"));
         this.parent = parent;
+        refreshFileLabels();
+    }
+
+    private void refreshFileLabels() {
+        MoggedConfig.load();
+        var face = MoggedConfig.get().facePath();
+        var gap = MoggedConfig.get().gapPath();
+        selectedFaceName = Files.isRegularFile(face)
+                ? face.getFileName().toString()
+                : "default";
+        selectedGapName = Files.isRegularFile(gap)
+                ? gap.getFileName().toString()
+                : "not set";
+    }
+
+    public void setSelectedFaceName(String name) {
+        this.selectedFaceName = name;
+    }
+
+    public void setSelectedGapName(String name) {
+        this.selectedGapName = name;
     }
 
     @Override
@@ -42,6 +68,11 @@ public class MoggedMenuScreen extends Screen {
     @Override
     protected void init() {
         MoggedConfig.load();
+        refreshFileLabels();
+        faceLoadAttempted = false;
+        FaceTextureManager.reloadSafe();
+        FaceTextureManager.reloadGapSafe();
+
         int cx = this.width / 2;
         int y = this.height / 2 - 130;
         int w = 220;
@@ -61,6 +92,12 @@ public class MoggedMenuScreen extends Screen {
 
         y += gap;
         addDrawableChild(ButtonWidget.builder(
+                Text.literal("§eChoose face image §8(explorer)"),
+                btn -> FaceFilePicker.open(this, FaceFilePicker.Target.FACE)
+        ).dimensions(cx - w / 2, y, w, h).build());
+
+        y += gap;
+        addDrawableChild(ButtonWidget.builder(
                 Text.literal("§eCustomize overlay text"),
                 btn -> {
                     if (client != null) {
@@ -71,17 +108,11 @@ public class MoggedMenuScreen extends Screen {
 
         y += gap;
         addDrawableChild(ButtonWidget.builder(
-                Text.literal("§eChoose face image"),
-                btn -> FaceFilePicker.open(this, FaceFilePicker.Target.FACE)
-        ).dimensions(cx - w / 2, y, w, h).build());
-
-        y += gap;
-        addDrawableChild(ButtonWidget.builder(
                 Text.literal(MoggedConfig.get().grayFace ? "§7Grayscale face: §aON" : "§7Grayscale face: §cOFF"),
                 btn -> {
                     MoggedConfig.get().grayFace = !MoggedConfig.get().grayFace;
                     MoggedConfig.save();
-                    FaceTextureManager.scheduleReload();
+                    FaceTextureManager.reloadSafe();
                     setStatus(Text.literal("§aGrayscale: " + (MoggedConfig.get().grayFace ? "ON" : "OFF")));
                     rebuild();
                 }
@@ -130,71 +161,120 @@ public class MoggedMenuScreen extends Screen {
 
         y += gap;
         addDrawableChild(ButtonWidget.builder(
-                Text.literal("§eChoose gap image"),
+                Text.literal("§eChoose gap image §8(explorer)"),
                 btn -> FaceFilePicker.open(this, FaceFilePicker.Target.GAP)
         ).dimensions(cx - w / 2, y, w, h).build());
 
         y += gap;
         addDrawableChild(ButtonWidget.builder(
-                Text.literal("§7Reload all"),
+                Text.literal("§bPreview kill FX"),
                 btn -> {
-                    FaceTextureManager.scheduleReload();
-                    GapPackManager.scheduleApply();
-                    setStatus(Text.literal("§aReloaded"));
+                    FaceTextureManager.reloadSafe();
+                    if (client != null) {
+                        client.setScreen(null);
+                        KillOverlayManager.previewOverlay();
+                    }
                 }
         ).dimensions(cx - w / 2, y, 100, h).build());
 
         addDrawableChild(ButtonWidget.builder(
+                Text.literal("§7Reload"),
+                btn -> {
+                    FaceTextureManager.reloadSafe();
+                    FaceTextureManager.reloadGapSafe();
+                    GapPackManager.scheduleApply();
+                    refreshFileLabels();
+                    String err = FaceTextureManager.getLastFaceError();
+                    setStatus(err.isEmpty()
+                            ? Text.literal("§aReloaded — face OK")
+                            : Text.literal("§cFace: " + err));
+                }
+        ).dimensions(cx - w / 2 + 108, y, 100, h).build());
+
+        y += gap;
+        addDrawableChild(ButtonWidget.builder(
                 Text.literal("§cClose"),
                 btn -> close()
-        ).dimensions(cx - w / 2 + 108, y, 100, h).build());
+        ).dimensions(cx - w / 2, y, w, h).build());
+    }
+
+    @Override
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+        SlayFrameScreens.drawPanelBackground(this, context);
     }
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        renderBackground(context, mouseX, mouseY, delta);
+        if (!FaceTextureManager.isReady() && !faceLoadAttempted) {
+            faceLoadAttempted = true;
+            FaceTextureManager.reloadSafe();
+        }
+        if (!FaceTextureManager.isGapReady() && Files.isRegularFile(MoggedConfig.get().gapPath())) {
+            FaceTextureManager.reloadGapSafe();
+        }
+
         super.render(context, mouseX, mouseY, delta);
 
         int cx = this.width / 2;
-        context.drawCenteredTextWithShadow(this.textRenderer, this.title, cx, 18, 0xFFFFFF);
-        context.drawCenteredTextWithShadow(this.textRenderer, status, cx, 32, 0xCCCCCC);
+        context.drawCenteredTextWithShadow(this.textRenderer, this.title, cx, 14, 0xFFFFFFFF);
+        Text line2 = status;
+        if (!FaceTextureManager.isReady()) {
+            String err = FaceTextureManager.getLastFaceError();
+            if (!err.isEmpty()) {
+                line2 = Text.literal("§c" + err);
+            }
+        }
+        context.drawCenteredTextWithShadow(this.textRenderer, line2, cx, 28, 0xFFCCCCCC);
+
+        MoggedConfig cfg = MoggedConfig.get();
+        int previewSize = 72;
+        int spacing = 20;
+        int previewTop = this.height - 118;
+
+        context.drawCenteredTextWithShadow(
+                this.textRenderer,
+                Text.literal("§7§lIn-game preview"),
+                cx,
+                previewTop - 14,
+                0xFFCCCCCC
+        );
+
+        PreviewDraw.drawFaceSlot(
+                context,
+                this.textRenderer,
+                cx - previewSize - spacing,
+                previewTop,
+                previewSize,
+                selectedFaceName,
+                cfg.overlayEnabled,
+                FaceTextureManager.FACE_ID,
+                FaceTextureManager.isReady(),
+                FaceTextureManager.getTexWidth(),
+                FaceTextureManager.getTexHeight()
+        );
+
+        boolean hasGapFile = Files.isRegularFile(cfg.gapPath());
+        PreviewDraw.drawGapSlot(
+                context,
+                this.textRenderer,
+                cx + previewSize + spacing,
+                previewTop,
+                previewSize,
+                selectedGapName,
+                cfg.customGapEnabled && hasGapFile,
+                FaceTextureManager.GAP_PREVIEW_ID,
+                hasGapFile && FaceTextureManager.isGapReady(),
+                FaceTextureManager.getGapTexWidth(),
+                FaceTextureManager.getGapTexHeight()
+        );
+
         context.drawCenteredTextWithShadow(
                 this.textRenderer,
                 Text.literal("§8Esc · M · /slayframe · Mods → SlayFrame"),
                 cx,
-                this.height - 28,
-                0x888888
+                this.height - 10,
+                0xFF888888
         );
-
-        int maxPreview = 56;
-        int texW = FaceTextureManager.getTexWidth();
-        int texH = FaceTextureManager.getTexHeight();
-        float pFit = (texW > 0 && texH > 0)
-                ? Math.min(maxPreview / (float) texW, maxPreview / (float) texH)
-                : 1f;
-        int previewW = Math.max(1, (int) ((texW > 0 ? texW : maxPreview) * pFit));
-        int previewH = Math.max(1, (int) ((texH > 0 ? texH : maxPreview) * pFit));
-        int px = cx - previewW / 2;
-        int py = this.height - 78;
-        context.fill(px - 2, py - 2, px + previewW + 2, py + previewH + 2, 0xFF202030);
-        if (FaceTextureManager.isReady() && texW > 0 && texH > 0) {
-            context.drawTexture(
-                    net.minecraft.client.render.RenderLayer::getGuiTextured,
-                    FaceTextureManager.FACE_ID,
-                    px,
-                    py,
-                    0.0f,
-                    0.0f,
-                    previewW,
-                    previewH,
-                    texW,
-                    texH,
-                    texW,
-                    texH,
-                    0xFFFFFFFF
-            );
-        }
-        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7Face preview"), cx, py + previewH + 4, 0xAAAAAA);
     }
 
     @Override

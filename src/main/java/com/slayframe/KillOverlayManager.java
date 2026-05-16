@@ -2,21 +2,28 @@ package com.slayframe;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Solo si TÚ matas a otro jugador. Overlay estético + aura. */
 public final class KillOverlayManager {
 
+    private static final Logger LOG = LoggerFactory.getLogger("slayframe");
+    private static final Identifier HUD_LAYER_ID = Identifier.of("slayframe", "kill_overlay");
     private static final int FADE_TICKS = 18;
     private static final int INTRO_TICKS = 14;
 
@@ -81,7 +88,25 @@ public final class KillOverlayManager {
             }
         });
 
-        HudRenderCallback.EVENT.register(KillOverlayManager::renderHud);
+        registerHudLayer();
+    }
+
+    private static void registerHudLayer() {
+        try {
+            HudElementRegistry.attachElementAfter(
+                    VanillaHudElements.MISC_OVERLAYS,
+                    HUD_LAYER_ID,
+                    KillOverlayManager::renderHud
+            );
+            LOG.info("SlayFrame HUD registered (HudElementRegistry)");
+        } catch (Throwable t) {
+            HudRenderCallback.EVENT.register(KillOverlayManager::renderHudLegacy);
+            LOG.info("SlayFrame HUD registered (HudRenderCallback fallback)");
+        }
+    }
+
+    private static void renderHudLegacy(DrawContext ctx, RenderTickCounter tickCounter) {
+        renderHud(ctx, tickCounter);
     }
 
     private static boolean didLocalPlayerKill(MinecraftClient client, PlayerEntity victim) {
@@ -98,7 +123,7 @@ public final class KillOverlayManager {
         }
         overlayTicksMax = MoggedConfig.get().overlaySeconds * 20;
         showTicks = overlayTicksMax;
-        FaceTextureManager.scheduleReload();
+        FaceTextureManager.ensureLoaded();
 
         if (MoggedConfig.get().auraSound) {
             float vol = MathHelper.clamp(MoggedConfig.get().auraVolume, 0.1f, 2.0f);
@@ -122,21 +147,25 @@ public final class KillOverlayManager {
         tracked = null;
     }
 
-    private static void renderHud(DrawContext ctx, net.minecraft.client.render.RenderTickCounter tickCounter) {
+    private static void renderHud(DrawContext ctx, RenderTickCounter tickCounter) {
+        renderHudContent(ctx);
+    }
+
+    private static void renderHudContent(DrawContext ctx) {
         if (!MoggedConfig.get().overlayEnabled || showTicks <= 0 || overlayTicksMax <= 0) {
             return;
         }
 
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || !client.player.isAlive() || !FaceTextureManager.isReady()) {
+        if (client.player == null || !client.player.isAlive()) {
             return;
         }
 
+        FaceTextureManager.ensureLoaded();
+
+        boolean faceReady = FaceTextureManager.isReady();
         int texW = FaceTextureManager.getTexWidth();
         int texH = FaceTextureManager.getTexHeight();
-        if (texW <= 0 || texH <= 0) {
-            return;
-        }
 
         float alpha = fadeAlpha(showTicks, overlayTicksMax);
         float intro = easeOutCubic(entryProgress(showTicks, overlayTicksMax));
@@ -146,44 +175,65 @@ public final class KillOverlayManager {
 
         int sw = client.getWindow().getScaledWidth();
         int sh = client.getWindow().getScaledHeight();
-        int maxBox = (int) (Math.min(sw, sh) * 0.39f * scale);
-        float fit = Math.min(maxBox / (float) texW, maxBox / (float) texH);
-        int drawW = Math.max(1, (int) (texW * fit));
-        int drawH = Math.max(1, (int) (texH * fit));
-
         renderBackdrop(ctx, sw, sh, alpha);
 
-        int pad = 16;
-        int cardW = drawW + pad * 2;
-        int cardH = drawH + pad * 2;
-        int cx = (sw - cardW) / 2;
-        int cy = (sh - cardH) / 2 + (int) ((1f - intro) * 18f);
-        int faceX = (sw - drawW) / 2;
-        int faceY = cy + pad;
+        int drawW = 0;
+        int drawH = 0;
+        int faceX = sw / 2;
+        int faceY = sh / 2;
+        int cx;
+        int cy;
 
-        float glowPulse = 0.65f + 0.35f * MathHelper.sin(life * 40f);
-        renderCard(ctx, cx, cy, cardW, cardH, alpha, glowPulse);
+        if (faceReady && texW > 0 && texH > 0) {
+            int maxBox = (int) (Math.min(sw, sh) * 0.39f * scale);
+            float fit = Math.min(maxBox / (float) texW, maxBox / (float) texH);
+            drawW = Math.max(1, (int) (texW * fit));
+            drawH = Math.max(1, (int) (texH * fit));
 
-        int tint = 0xFFFFFF | ((int) (alpha * 255) << 24);
-        ctx.drawTexture(
-                RenderLayer::getGuiTextured,
-                FaceTextureManager.FACE_ID,
-                faceX,
-                faceY,
-                0.0f,
-                0.0f,
-                drawW,
-                drawH,
-                texW,
-                texH,
-                texW,
-                texH,
-                tint
-        );
+            int pad = 16;
+            int cardW = drawW + pad * 2;
+            int cardH = drawH + pad * 2;
+            cx = (sw - cardW) / 2;
+            cy = (sh - cardH) / 2 + (int) ((1f - intro) * 18f);
+            faceX = (sw - drawW) / 2;
+            faceY = cy + pad;
 
-        renderImageVignette(ctx, faceX, faceY, drawW, drawH, alpha);
+            float glowPulse = 0.65f + 0.35f * MathHelper.sin(life * 40f);
+            renderCard(ctx, cx, cy, cardW, cardH, alpha, glowPulse);
+
+            int tint = 0xFFFFFF | ((int) (alpha * 255) << 24);
+            GuiTextures.draw(
+                    ctx,
+                    FaceTextureManager.FACE_ID,
+                    faceX,
+                    faceY,
+                    0.0f,
+                    0.0f,
+                    drawW,
+                    drawH,
+                    texW,
+                    texH,
+                    tint
+            );
+            renderImageVignette(ctx, faceX, faceY, drawW, drawH, alpha);
+        } else {
+            int cardW = (int) (Math.min(sw, sh) * 0.35f);
+            int cardH = cardW;
+            cx = (sw - cardW) / 2;
+            cy = (sh - cardH) / 2 + (int) ((1f - intro) * 18f);
+            renderCard(ctx, cx, cy, cardW, cardH, alpha, 1f);
+            String err = FaceTextureManager.getLastFaceError();
+            ctx.drawCenteredTextWithShadow(
+                    client.textRenderer,
+                    Text.literal(err.isEmpty() ? "§8Loading face..." : "§c" + err),
+                    sw / 2,
+                    sh / 2 - 4,
+                    0xFFAAAAAA
+            );
+        }
+
         if (MoggedConfig.get().showOverlayText) {
-            renderMoggedLabel(ctx, client, faceX, faceY, drawW, drawH, alpha, intro);
+            renderMoggedLabel(ctx, client, sw, sh, alpha, intro);
         }
     }
 
@@ -244,21 +294,18 @@ public final class KillOverlayManager {
     private static void renderMoggedLabel(
             DrawContext ctx,
             MinecraftClient client,
-            int faceX,
-            int faceY,
-            int drawW,
-            int drawH,
+            int sw,
+            int sh,
             float alpha,
             float intro
     ) {
         MoggedConfig cfg = MoggedConfig.get();
         Text label = OverlayTextStyle.styledLabel(cfg);
-        float textScale = cfg.textScale;
 
-        int tw = (int) (client.textRenderer.getWidth(label) * textScale);
-        int th = (int) (client.textRenderer.fontHeight * textScale);
-        int cx = faceX + drawW / 2;
-        int cy = faceY + drawH / 2;
+        int tw = client.textRenderer.getWidth(label);
+        int th = client.textRenderer.fontHeight;
+        int cx = (int) (cfg.textPosX * sw);
+        int cy = (int) (cfg.textPosY * sh);
 
         int pillW = tw + 20;
         int pillH = th + 10;
@@ -272,13 +319,9 @@ public final class KillOverlayManager {
         ctx.fill(px, py, px + pillW, py + 1, argb(alpha * 0.9f, ar, ag, ab));
         ctx.fill(px, py + pillH - 1, px + pillW, py + pillH, argb(alpha * 0.45f, ar / 2, ag / 2, 255));
 
-        ctx.getMatrices().push();
-        ctx.getMatrices().translate(cx, cy, 0);
-        ctx.getMatrices().scale(textScale, textScale, 1f);
-        ctx.getMatrices().translate(-cx, -cy, 0);
+        int tx = cx - tw / 2;
+        int ty = cy - th / 2;
 
-        int tx = cx - client.textRenderer.getWidth(label) / 2;
-        int ty = cy - client.textRenderer.fontHeight / 2;
         int outline = argb(alpha * 0.85f, 0, 0, 0);
         for (int ox = -1; ox <= 1; ox++) {
             for (int oy = -1; oy <= 1; oy++) {
@@ -290,10 +333,19 @@ public final class KillOverlayManager {
         }
 
         int glowRgb = OverlayTextStyle.glowRgb(cfg);
-        int glow = argb(alpha * 0.6f, (glowRgb >> 16) & 0xFF, (glowRgb >> 8) & 0xFF, glowRgb & 0xFF);
-        ctx.drawText(client.textRenderer, label, tx, ty, glow, false);
-        ctx.drawTextWithShadow(client.textRenderer, label, tx, ty, argb(alpha, 255, 255, 255));
-        ctx.getMatrices().pop();
+        int glow = 0xFF000000 | (glowRgb & 0x00FFFFFF);
+        int mainColor = OverlayTextStyle.parseColor(cfg.textColorHex, 0xFFFF2222);
+        ctx.drawText(client.textRenderer, label, tx + 1, ty + 1, glow, false);
+        ctx.drawText(client.textRenderer, label, tx, ty, mainColor, true);
+    }
+
+    public static void previewOverlay() {
+        if (!MoggedConfig.get().overlayEnabled) {
+            return;
+        }
+        overlayTicksMax = MoggedConfig.get().overlaySeconds * 20;
+        showTicks = overlayTicksMax;
+        FaceTextureManager.ensureLoaded();
     }
 
     private static float entryProgress(int ticks, int max) {
