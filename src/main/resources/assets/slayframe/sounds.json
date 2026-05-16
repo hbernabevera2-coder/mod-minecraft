@@ -1,0 +1,8 @@
+﻿{
+  "kill.aura": {
+    "subtitle": "Aura",
+    "sounds": [
+      "slayframe:aura"
+    ]
+  }
+}

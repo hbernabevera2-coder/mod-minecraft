@@ -1,0 +1,24 @@
+﻿{
+  "schemaVersion": 1,
+  "id": "slayframe",
+  "version": "${version}",
+  "name": "SlayFrame",
+  "description": "Client-side kill overlay: custom face, text, aura sound, and optional golden apple texture. Mod Menu supported.",
+  "authors": ["berna"],
+  "license": "MIT",
+  "icon": "assets/slayframe/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.slayframe.SlayFrameClient"],
+    "modmenu": ["com.slayframe.ModMenuIntegration"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.9",
+    "minecraft": ">=1.21- <1.22",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}
