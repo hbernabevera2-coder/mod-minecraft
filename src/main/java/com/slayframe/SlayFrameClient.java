@@ -15,7 +15,7 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.lit
 
 public class SlayFrameClient implements ClientModInitializer {
 
-    public static final String BUILD_ID = "1.21.11-only";
+    public static final String BUILD_ID = "1.21.11-drawTexture";
 
     private static final Logger LOG = LoggerFactory.getLogger("slayframe");
     private static int deferFaceLoad = 40;

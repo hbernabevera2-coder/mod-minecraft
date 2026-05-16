@@ -151,13 +151,14 @@ public final class FaceTextureManager {
             throw new IllegalStateException("Image has invalid size " + w + "x" + h);
         }
 
-        NativeImageBackedTexture target = face ? texture : gapTexture;
-        if (target == null) {
-            target = new NativeImageBackedTexture(() -> id.toString(), image);
-            client.getTextureManager().registerTexture(id, target);
-        } else {
-            target.setImage(image);
+        NativeImageBackedTexture old = face ? texture : gapTexture;
+        if (old != null) {
+            client.getTextureManager().destroyTexture(id);
+            old.close();
         }
+
+        NativeImageBackedTexture target = new NativeImageBackedTexture(() -> id.toString(), image);
+        client.getTextureManager().registerTexture(id, target);
         target.upload();
 
         if (face) {

@@ -2,8 +2,6 @@ package com.slayframe;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -14,7 +12,6 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
-import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +20,6 @@ import org.slf4j.LoggerFactory;
 public final class KillOverlayManager {
 
     private static final Logger LOG = LoggerFactory.getLogger("slayframe");
-    private static final Identifier HUD_LAYER_ID = Identifier.of("slayframe", "kill_overlay");
     private static final int FADE_TICKS = 18;
     private static final int INTRO_TICKS = 14;
 
@@ -92,21 +88,8 @@ public final class KillOverlayManager {
     }
 
     private static void registerHudLayer() {
-        try {
-            HudElementRegistry.attachElementAfter(
-                    VanillaHudElements.MISC_OVERLAYS,
-                    HUD_LAYER_ID,
-                    KillOverlayManager::renderHud
-            );
-            LOG.info("SlayFrame HUD registered (HudElementRegistry)");
-        } catch (Throwable t) {
-            HudRenderCallback.EVENT.register(KillOverlayManager::renderHudLegacy);
-            LOG.info("SlayFrame HUD registered (HudRenderCallback fallback)");
-        }
-    }
-
-    private static void renderHudLegacy(DrawContext ctx, RenderTickCounter tickCounter) {
-        renderHud(ctx, tickCounter);
+        HudRenderCallback.EVENT.register(KillOverlayManager::renderHud);
+        LOG.info("SlayFrame HUD kill overlay registered");
     }
 
     private static boolean didLocalPlayerKill(MinecraftClient client, PlayerEntity victim) {
